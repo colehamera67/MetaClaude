@@ -1,0 +1,33 @@
+name: Build iPhone app
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test --package-path Core
+      - name: Generate project
+        run: brew install xcodegen && xcodegen generate
+      - name: Build
+        run: |
+          xcodebuild -version
+          xcodebuild build -project GlassesAsk.xcodeproj -scheme GlassesAsk -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Package
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/GlassesAsk.app out/Payload/
+          cd out && zip -qry GlassesAsk.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlassesAsk
+          path: out/GlassesAsk.ipa
+          if-no-files-found: error
