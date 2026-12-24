@@ -70,7 +70,8 @@ import Testing
   #expect(reply.blocks[2]["type"] as? String == "web_search_tool_result")
 
   let data = try ClaudeRequest.body(
-    instructions: "Price this", jpeg: Data(), model: .opus, paused: [reply.blocks], container: reply.containerID)
+    instructions: "Price this", jpeg: Data(), model: .opus,
+    history: [["role": "assistant", "content": reply.blocks]], container: reply.containerID)
   let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
   let messages = try #require(json["messages"] as? [[String: Any]])
   #expect(messages.map { $0["role"] as? String } == ["user", "assistant"])
@@ -128,4 +129,47 @@ import Testing
   #expect(list.selected == list.tasks[0])
   for task in list.tasks { list.remove(task.id) }
   #expect(list.tasks.count == 1)
+}
+
+@Test func ebayToolInputIsChecked() {
+  #expect(EbayPrices.input(from: ["query": " Yeti mug "]) == EbayPrices.Input(query: "Yeti mug", condition: "any"))
+  #expect(EbayPrices.input(from: ["query": "mug", "condition": "used"])?.condition == "used")
+  #expect(EbayPrices.input(from: ["query": ""]) == nil)
+  #expect(EbayPrices.input(from: ["query": "mug", "condition": "broken"]) == nil)
+  #expect(EbayPrices.input(from: ["condition": "new"]) == nil)
+  #expect(EbayPrices.input(from: nil) == nil)
+}
+
+@Test func ebaySearchURL() throws {
+  let url = EbayPrices.searchURL(for: .init(query: "lego 75192 & more", condition: "new"))
+  let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+  #expect(items.first { $0.name == "q" }?.value == "lego 75192 & more")
+  #expect(items.first { $0.name == "filter" }?.value == "buyingOptions:{FIXED_PRICE},priceCurrency:USD,conditions:{NEW}")
+  #expect(url.absoluteString.contains("%26"))
+}
+
+@Test func ebaySummary() throws {
+  let response = #"""
+    {"total": 412, "itemSummaries": [
+      {"title": "A", "price": {"value": "10.00", "currency": "USD"}, "condition": "Used",
+       "shippingOptions": [{"shippingCost": {"value": "5.00", "currency": "USD"}}]},
+      {"title": "B", "price": {"value": "20.00", "currency": "USD"}, "condition": "New"},
+      {"title": "C", "price": {"value": "30.00", "currency": "USD"}, "condition": "New"},
+      {"title": "No price"}
+    ]}
+    """#
+  let text = try EbayPrices.summary(from: Data(response.utf8))
+  let json = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+  #expect(json["listings_found"] as? Int == 412)
+  #expect(json["listings_priced"] as? Int == 3)
+  let prices = try #require(json["asking_price_usd_with_shipping"] as? [String: Double])
+  #expect(prices["lowest"] == 15)
+  #expect(prices["median"] == 20)
+  #expect(prices["p25"] == 17.5)
+  #expect(prices["highest"] == 30)
+  #expect((json["examples"] as? [Any])?.count == 3)
+
+  let empty = try EbayPrices.summary(from: Data(#"{"total": 0}"#.utf8))
+  #expect(empty.contains("No fixed-price listings"))
+  #expect(throws: ClaudeError.self) { try EbayPrices.summary(from: Data("<html>".utf8)) }
 }

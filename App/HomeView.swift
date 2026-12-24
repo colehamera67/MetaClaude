@@ -150,6 +150,7 @@ struct HomeView: View {
     case .looking: return "Taking a snapshot"
     case .thinking: return "Thinking"
     case .searching: return "Searching the web"
+    case .checkingEbay: return "Checking eBay"
     case .speaking: return "Speaking"
     case .idle:
       if !model.hasAPIKey { return "Add your Claude API key in Settings" }

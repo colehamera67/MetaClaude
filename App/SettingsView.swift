@@ -5,6 +5,8 @@ struct SettingsView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
   @State private var apiKey = ""
+  @State private var ebayID = ""
+  @State private var ebaySecret = ""
 
   var body: some View {
     @Bindable var model = model
@@ -51,6 +53,30 @@ struct SettingsView: View {
           Text("AI")
         } footer: {
           Text("The key stays in this iPhone's keychain. Snapshots are sent to Anthropic to be answered.")
+        }
+
+        Section {
+          if model.hasEbayKeys {
+            LabeledContent("eBay keys", value: "Saved")
+            Button("Remove eBay keys", role: .destructive) { model.saveEbayKeys(clientID: "", clientSecret: "") }
+          } else {
+            TextField("App ID (Client ID)", text: $ebayID)
+              .textInputAutocapitalization(.never)
+              .autocorrectionDisabled()
+            SecureField("Cert ID (Client Secret)", text: $ebaySecret)
+              .textInputAutocapitalization(.never)
+              .autocorrectionDisabled()
+            Button("Save eBay keys") {
+              model.saveEbayKeys(clientID: ebayID, clientSecret: ebaySecret)
+              ebayID = ""
+              ebaySecret = ""
+            }
+            .disabled(ebayID.isEmpty || ebaySecret.isEmpty)
+          }
+        } header: {
+          Text("eBay (optional)")
+        } footer: {
+          Text("Lets Claude check what items are listed for on eBay right now. Use the Production keys from developer.ebay.com. Sold prices still come from web search.")
         }
 
         Section("Speaking speed") {

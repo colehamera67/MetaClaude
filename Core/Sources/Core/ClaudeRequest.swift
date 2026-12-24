@@ -37,8 +37,9 @@ enum ClaudeRequest {
 
     You can search the web and read web pages. Use them when the task needs facts the photo can't give, \
     such as prices, reviews, listings or recent news. For what something sells for, look at eBay sold \
-    listings, and give a typical price range. Don't search when the photo alone answers the task. Never \
-    read out web addresses.
+    listings, and give a typical price range. When the ebay_prices tool is available, use it for what \
+    similar items are listed for right now, and say when a price is an asking price rather than a sale \
+    price. Don't search when the photo alone answers the task. Never read out web addresses.
     """
 
   /// Claude runs these on Anthropic's servers; the app only turns them on.
@@ -57,10 +58,11 @@ enum ClaudeRequest {
     return headers
   }
 
-  /// `paused` holds earlier parts of a reply that paused mid-search, which the next request continues.
+  /// `history` holds the turns after the question: replies that paused or asked for a tool, and the
+  /// tool results sent back. Each request continues from there.
   static func body(
     instructions: String, jpeg: Data, model: ClaudeModel,
-    paused: [[[String: Any]]] = [], container: String? = nil
+    tools: [[String: Any]] = ClaudeRequest.tools, history: [[String: Any]] = [], container: String? = nil
   ) throws -> Data {
     let image: [String: Any] = [
       "type": "image",
@@ -68,7 +70,6 @@ enum ClaudeRequest {
     ]
     let text: [String: Any] = ["type": "text", "text": "Task: \(instructions)"]
     let question: [String: Any] = ["role": "user", "content": [image, text]]
-    let earlier = paused.map { blocks -> [String: Any] in ["role": "assistant", "content": blocks] }
     var body: [String: Any] = [
       "model": model.rawValue,
       "max_tokens": 8000,
@@ -77,7 +78,7 @@ enum ClaudeRequest {
       "output_config": ["effort": "low"],
       "system": system,
       "tools": tools,
-      "messages": [question] + earlier,
+      "messages": [question] + history,
     ]
     if let container { body["container"] = container }
     if model.supportsFallback { body["fallbacks"] = "default" }
