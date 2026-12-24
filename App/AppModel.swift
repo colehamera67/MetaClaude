@@ -5,7 +5,7 @@ import UIKit
 @Observable
 @MainActor
 final class AppModel {
-  enum Phase { case idle, looking, thinking, speaking }
+  enum Phase { case idle, looking, thinking, searching, speaking }
 
   let glasses = GlassesCamera()
   private(set) var phase = Phase.idle
@@ -90,36 +90,56 @@ final class AppModel {
 
   private func answer(instructions: String, image: UIImage, apiKey: String) async throws {
     guard let jpeg = image.jpegForUpload() else { throw ClaudeError(message: "The snapshot couldn't be read.") }
-    var request = URLRequest(url: ClaudeRequest.endpoint, timeoutInterval: 60)
-    request.httpMethod = "POST"
-    request.allHTTPHeaderFields = ClaudeRequest.headers(apiKey: apiKey, model: claudeModel)
-    request.httpBody = try ClaudeRequest.body(instructions: instructions, jpeg: jpeg, model: claudeModel)
-
-    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-    guard status == 200 else {
-      var body = Data()
-      for try await byte in bytes { body.append(byte) }
-      throw ClaudeRequest.error(status: status, body: body)
-    }
-
     var chunker = SentenceChunker()
-    var stopReason: String?
-    for try await line in bytes.lines {
-      guard let event = try StreamEvent.parse(line: line) else { continue }
-      switch event {
-      case .text(let text):
-        reply += text
-        for sentence in chunker.add(text) { say(sentence) }
-      case .stopped(let reason):
-        stopReason = reason
+    var paused: [[[String: Any]]] = []
+    var container: String?
+
+    // A reply that searches the web can pause partway. Each pause is sent back so Claude carries on.
+    for _ in 0..<5 {
+      var request = URLRequest(url: ClaudeRequest.endpoint, timeoutInterval: 120)
+      request.httpMethod = "POST"
+      request.allHTTPHeaderFields = ClaudeRequest.headers(apiKey: apiKey, model: claudeModel)
+      request.httpBody = try ClaudeRequest.body(
+        instructions: instructions, jpeg: jpeg, model: claudeModel, paused: paused, container: container)
+
+      let (bytes, response) = try await URLSession.shared.bytes(for: request)
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      guard status == 200 else {
+        var body = Data()
+        for try await byte in bytes { body.append(byte) }
+        throw ClaudeRequest.error(status: status, body: body)
+      }
+
+      var reply = ReplyAccumulator()
+      for try await line in bytes.lines {
+        switch try reply.handle(line: line) {
+        case .text(let text):
+          self.reply += text
+          for sentence in chunker.add(text) { say(sentence) }
+        case .searching:
+          if phase == .thinking { phase = .searching }
+        case nil:
+          break
+        }
+      }
+      try Task.checkCancellation()
+      container = reply.containerID ?? container
+
+      switch reply.stopReason {
+      case "pause_turn":
+        paused.append(reply.blocks)
+        continue
+      case "refusal":
+        throw ClaudeError(message: "Claude declined this request.")
+      case nil:
+        throw ClaudeError(message: "The connection dropped before the answer finished.")
+      default:
+        if let rest = chunker.finish() { say(rest) }
+        if self.reply.isEmpty { throw ClaudeError(message: "Claude sent an empty answer. Try again.") }
+        return
       }
     }
-    try Task.checkCancellation()
-    if stopReason == "refusal" { throw ClaudeError(message: "Claude declined this request.") }
-    if stopReason == nil { throw ClaudeError(message: "The connection dropped before the answer finished.") }
-    if let rest = chunker.finish() { say(rest) }
-    if reply.isEmpty { throw ClaudeError(message: "Claude sent an empty answer. Try again.") }
+    throw ClaudeError(message: "The search took too long. Try again.")
   }
 
   private func say(_ sentence: String) {

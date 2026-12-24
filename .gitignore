@@ -5,3 +5,4 @@ build/
 out/
 *.ipa
 .DS_Store
+.claude/
